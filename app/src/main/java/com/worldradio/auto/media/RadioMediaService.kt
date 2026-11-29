@@ -248,6 +248,30 @@ class RadioMediaService : MediaLibraryService() {
             .build()
     }
 
+    override fun onBind(intent: Intent?): IBinder? {
+        DiagnosticLogger.log("RadioMediaService", "onBind() action='${intent?.action}'")
+        return super.onBind(intent)
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        DiagnosticLogger.log("RadioMediaService", "onUnbind() action='${intent?.action}'")
+        return super.onUnbind(intent)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        DiagnosticLogger.log(
+            "RadioMediaService",
+            "onStartCommand() action='${intent?.action}', flags=$flags, startId=$startId"
+        )
+        return super.onStartCommand(intent, flags, startId)
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val isPlaying = ::player.isInitialized && player.isPlaying
+        DiagnosticLogger.log("RadioMediaService", "onTaskRemoved() isPlaying=$isPlaying")
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? {
         DiagnosticLogger.log("RadioMediaService", "onGetSession() package='${controllerInfo.packageName}'")
         return mediaLibrarySession
