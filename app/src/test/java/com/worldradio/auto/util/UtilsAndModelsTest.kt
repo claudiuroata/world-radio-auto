@@ -94,4 +94,16 @@ class UtilsAndModelsTest {
             TimeZone.setDefault(originalTz)
         }
     }
+
+    @Test
+    fun diagnosticLogger_logsResolvedAppVersionInsteadOfHardcodedLegacyVersion() {
+        DiagnosticLogger.clearLogs()
+        DiagnosticLogger.init(context)
+
+        val expectedVersion = DiagnosticLogger.getAppVersionLabel(context)
+        val logsText = DiagnosticLogger.getAllLogsText()
+
+        assertTrue(logsText.contains("App version $expectedVersion"))
+        assertFalse(logsText.contains("App version 1.4"))
+    }
 }

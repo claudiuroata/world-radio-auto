@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.PowerManager
+import androidx.core.content.pm.PackageInfoCompat
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -21,7 +22,7 @@ object DiagnosticLogger {
     fun init(context: Context) {
         appContext = context.applicationContext
         loadLogsFromFile()
-        log("DiagnosticLogger", "Logger initialized. App version 1.4")
+        log("DiagnosticLogger", "Logger initialized. App version ${getAppVersionLabel(context)}")
         val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             log("CRASH", "Uncaught exception in ${thread.name}: ${throwable.javaClass.simpleName}: ${throwable.message}")
@@ -90,6 +91,17 @@ object DiagnosticLogger {
             } catch (_: Exception) {}
         }
         log("DiagnosticLogger", "Logs cleared by user")
+    }
+
+    fun getAppVersionLabel(context: Context): String {
+        return try {
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            val versionName = info.versionName ?: "unknown"
+            val versionCode = PackageInfoCompat.getLongVersionCode(info)
+            "$versionName ($versionCode)"
+        } catch (_: Exception) {
+            "unknown"
+        }
     }
 
     fun getInstallerPackage(context: Context): String {
