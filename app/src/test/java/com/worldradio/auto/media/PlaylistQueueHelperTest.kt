@@ -1,7 +1,10 @@
 package com.worldradio.auto.media
 
 import com.worldradio.auto.data.model.Station
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -109,5 +112,42 @@ class PlaylistQueueHelperTest {
             limit = 3
         )
         assertEquals(listOf("f1", "shared", "r1"), capped.map { it.id })
+    }
+
+    @Test
+    fun fetchRemoteWithFallback_skipsNetworkWhenOfflineAndTimesOutCleanly() = runTest {
+        var invokedWhenOffline = false
+        val offlineResult = PlaylistQueueHelper.fetchRemoteWithFallback(
+            isOnline = false,
+            remoteFetch = {
+                invokedWhenOffline = true
+                Result.success(listOf(station("remote")))
+            },
+            fallback = { listOf(station("fallback")) }
+        )
+        assertFalse(invokedWhenOffline)
+        assertFalse(offlineResult.fromRemote)
+        assertEquals(listOf("fallback"), offlineResult.items.map { it.id })
+
+        val timeoutResult = PlaylistQueueHelper.fetchRemoteWithFallback(
+            isOnline = true,
+            timeoutMs = 50L,
+            remoteFetch = {
+                delay(500L)
+                Result.success(listOf(station("slow_remote")))
+            },
+            fallback = { listOf(station("fast_fallback")) }
+        )
+        assertFalse(timeoutResult.fromRemote)
+        assertEquals(listOf("fast_fallback"), timeoutResult.items.map { it.id })
+
+        val onlineResult = PlaylistQueueHelper.fetchRemoteWithFallback(
+            isOnline = true,
+            timeoutMs = 500L,
+            remoteFetch = { Result.success(listOf(station("live_1"))) },
+            fallback = { listOf(station("fallback")) }
+        )
+        assertTrue(onlineResult.fromRemote)
+        assertEquals(listOf("live_1"), onlineResult.items.map { it.id })
     }
 }
