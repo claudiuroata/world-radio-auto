@@ -109,7 +109,8 @@ class UtilsAndModelsTest {
     }
 
     @Test
-    fun manifest_targetsApi36AndOmitsBatteryOptimizationExemptionPermission() {
+    fun manifest_targetsApi36UsesClaudiuApplicationIdAndOmitsBatteryOptimizationExemptionPermission() {
+        assertEquals("com.claudiuroata.worldradioauto", context.packageName)
         val packageInfo = context.packageManager.getPackageInfo(
             context.packageName,
             PackageManager.GET_PERMISSIONS

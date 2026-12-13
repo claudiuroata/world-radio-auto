@@ -33,7 +33,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.worldradio.auto"
+        applicationId = "com.claudiuroata.worldradioauto"
         minSdk = 26
         targetSdk = 36
         versionCode = 12
