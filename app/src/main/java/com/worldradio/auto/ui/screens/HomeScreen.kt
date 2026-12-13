@@ -329,7 +329,9 @@ fun HomeScreen(
                                 isPlaying = isPlaying,
                                 onStationClick = { viewModel.playStation(it, favoriteStations) },
                                 onFavoriteToggle = { viewModel.toggleFavorite(it) },
-                                onHideToggle = { viewModel.toggleHidden(it) }
+                                onHideToggle = { viewModel.toggleHidden(it) },
+                                onExportBackup = { viewModel.exportBackupJson() },
+                                onImportBackup = { viewModel.importBackupJson(it) }
                             )
                             2 -> LocalScreen(
                                 stations = localStations,
@@ -380,6 +382,10 @@ fun HomeScreen(
     }
 
     if (showDiagnosticsDialog) {
-        DiagnosticsDialog(onDismissRequest = { showDiagnosticsDialog = false })
+        DiagnosticsDialog(
+            onDismissRequest = { showDiagnosticsDialog = false },
+            onExportBackup = { viewModel.exportBackupJson() },
+            onImportBackup = { viewModel.importBackupJson(it) }
+        )
     }
 }

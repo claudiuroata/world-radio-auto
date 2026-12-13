@@ -391,6 +391,14 @@ class RadioViewModel internal constructor(
         _countryStations.value = emptyList()
     }
 
+    suspend fun exportBackupJson(): String {
+        return repository.exportBackupJson()
+    }
+
+    suspend fun importBackupJson(json: String): Result<Int> {
+        return repository.importBackupJson(json)
+    }
+
     fun onSearchQueryChanged(query: String) {
         _searchQuery.value = query
         searchJob?.cancel()

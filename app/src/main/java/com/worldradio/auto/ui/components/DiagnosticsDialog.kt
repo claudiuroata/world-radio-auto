@@ -60,12 +60,18 @@ import com.worldradio.auto.util.DiagnosticLogger
 
 @Composable
 fun DiagnosticsDialog(
-    onDismissRequest: () -> Unit
+    onDismissRequest: () -> Unit,
+    onExportBackup: suspend () -> String = { "" },
+    onImportBackup: suspend (String) -> Result<Int> = { Result.success(0) }
 ) {
     val context = LocalContext.current
     val installer = remember { DiagnosticLogger.getInstallerPackage(context) }
     val isBatteryUnrestricted = remember { DiagnosticLogger.isIgnoringBatteryOptimizations(context) }
     var logsText by remember { mutableStateOf(DiagnosticLogger.getAllLogsText()) }
+    val backupLaunchers = rememberStationBackupLaunchers(
+        onExportJson = onExportBackup,
+        onImportJson = onImportBackup
+    )
 
     AlertDialog(
         onDismissRequest = onDismissRequest,
@@ -230,6 +236,17 @@ fun DiagnosticsDialog(
                         Text("Clear", fontSize = 12.sp)
                     }
                 }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Text(
+                    text = "Backup & Restore (Favorites, Hidden, Recents):",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextHighEmphasis
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                StationBackupButtons(launchers = backupLaunchers)
             }
         },
         confirmButton = {

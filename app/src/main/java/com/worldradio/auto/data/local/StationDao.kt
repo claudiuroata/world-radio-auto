@@ -33,11 +33,17 @@ interface StationDao {
     @Query("SELECT stationId FROM stations WHERE isHidden = 1")
     suspend fun getHiddenStationIdsSync(): List<String>
 
+    @Query("SELECT * FROM stations WHERE isFavorite = 1 OR isHidden = 1 OR lastPlayedTimestamp > 0 ORDER BY name ASC")
+    suspend fun getAllUserStationsSync(): List<StationEntity>
+
     @Query("SELECT * FROM stations WHERE stationId = :stationId LIMIT 1")
     suspend fun getStationById(stationId: String): StationEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertOrUpdate(station: StationEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(stations: List<StationEntity>)
 
     @Query("UPDATE stations SET isFavorite = :isFavorite WHERE stationId = :stationId")
     suspend fun setFavorite(stationId: String, isFavorite: Boolean)

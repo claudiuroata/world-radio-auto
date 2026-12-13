@@ -35,7 +35,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.worldradio.auto.R
 import com.worldradio.auto.data.model.Station
+import com.worldradio.auto.ui.components.StationBackupButtons
 import com.worldradio.auto.ui.components.StationListItem
+import com.worldradio.auto.ui.components.rememberStationBackupLaunchers
 import com.worldradio.auto.ui.theme.DarkCardBorder
 import com.worldradio.auto.ui.theme.DarkCardElevated
 import com.worldradio.auto.ui.theme.ElectricEmerald
@@ -52,9 +54,15 @@ fun FavoritesScreen(
     onStationClick: (Station) -> Unit,
     onFavoriteToggle: (Station) -> Unit,
     onHideToggle: (Station) -> Unit = {},
+    onExportBackup: suspend () -> String = { "" },
+    onImportBackup: suspend (String) -> Result<Int> = { Result.success(0) },
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
+    val backupLaunchers = rememberStationBackupLaunchers(
+        onExportJson = onExportBackup,
+        onImportJson = onImportBackup
+    )
 
     LaunchedEffect(currentStation?.id) {
         val stationId = currentStation?.id ?: return@LaunchedEffect
@@ -92,6 +100,8 @@ fun FavoritesScreen(
                     style = MaterialTheme.typography.bodyLarge.copy(color = TextMediumEmphasis),
                     textAlign = TextAlign.Center
                 )
+                Spacer(modifier = Modifier.height(20.dp))
+                StationBackupButtons(launchers = backupLaunchers)
             }
         }
     } else {
@@ -100,44 +110,51 @@ fun FavoritesScreen(
             modifier = modifier.fillMaxSize()
         ) {
             item {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
                 ) {
-                    Text(
-                        text = "${stations.size} Starred Stations",
-                        color = TextMediumEmphasis,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-
-                    // A-Z badge indicating alphabetical sorting
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(DarkCardElevated)
-                            .border(0.5.dp, DarkCardBorder, RoundedCornerShape(6.dp))
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.SortByAlpha,
-                                contentDescription = null,
-                                tint = ElectricEmerald,
-                                modifier = Modifier.size(12.dp)
-                            )
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text(
-                                text = "A-Z",
-                                color = ElectricEmerald,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold
-                            )
+                        Text(
+                            text = "${stations.size} Starred Stations",
+                            color = TextMediumEmphasis,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+
+                        // A-Z badge indicating alphabetical sorting
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(DarkCardElevated)
+                                .border(0.5.dp, DarkCardBorder, RoundedCornerShape(6.dp))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Default.SortByAlpha,
+                                    contentDescription = null,
+                                    tint = ElectricEmerald,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(
+                                    text = "A-Z",
+                                    color = ElectricEmerald,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    StationBackupButtons(launchers = backupLaunchers)
                 }
             }
             items(stations, key = { it.id }) { station ->
