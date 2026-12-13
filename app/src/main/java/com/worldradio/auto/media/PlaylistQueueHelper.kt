@@ -2,8 +2,37 @@ package com.worldradio.auto.media
 
 import androidx.media3.common.MediaItem
 import com.worldradio.auto.data.model.Station
+import kotlinx.coroutines.withTimeoutOrNull
 
 object PlaylistQueueHelper {
+
+    data class FetchWithFallbackResult<T>(
+        val items: List<T>,
+        val fromRemote: Boolean
+    )
+
+    /**
+     * Fetches remote items within [timeoutMs] when network connectivity is present,
+     * falling back immediately when offline, on timeout, or on empty/error responses.
+     */
+    suspend fun <T> fetchRemoteWithFallback(
+        isOnline: Boolean,
+        timeoutMs: Long = 4_000L,
+        remoteFetch: suspend () -> Result<List<T>>,
+        fallback: () -> List<T>
+    ): FetchWithFallbackResult<T> {
+        if (!isOnline) {
+            return FetchWithFallbackResult(fallback(), fromRemote = false)
+        }
+        val remote = withTimeoutOrNull(timeoutMs) {
+            runCatching { remoteFetch().getOrNull() }.getOrNull()
+        }
+        return if (!remote.isNullOrEmpty()) {
+            FetchWithFallbackResult(remote, fromRemote = true)
+        } else {
+            FetchWithFallbackResult(fallback(), fromRemote = false)
+        }
+    }
 
     fun filterStationsForQueue(
         stations: List<Station>,

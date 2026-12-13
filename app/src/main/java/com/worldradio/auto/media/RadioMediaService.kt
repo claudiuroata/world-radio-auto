@@ -1,7 +1,10 @@
 package com.worldradio.auto.media
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Bundle
 import android.os.IBinder
 import androidx.annotation.OptIn
@@ -441,6 +444,16 @@ class RadioMediaService : MediaLibraryService() {
             )
         }
 
+        private fun isNetworkPossiblyOnline(): Boolean {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return true
+            @Suppress("DEPRECATION")
+            return cm.allNetworks.any { network ->
+                val caps = cm.getNetworkCapabilities(network) ?: return@any false
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            }
+        }
+
         private suspend fun getOrLoadPlaylist(parentId: String): List<MediaItem> {
             val cached = playlistCache[parentId]
             if (!cached.isNullOrEmpty()) {
@@ -449,6 +462,7 @@ class RadioMediaService : MediaLibraryService() {
 
             val hiddenIds = RadioApp.instance.repository.getHiddenStationIdsSync()
                 .union(cachedHiddenIds)
+            var shouldCache = true
 
             val items: List<MediaItem> = when {
                 parentId == MediaItemConverter.TAB_HIDDEN -> {
@@ -464,20 +478,25 @@ class RadioMediaService : MediaLibraryService() {
                     val local = if (!cachedLocalStations.isNullOrEmpty()) {
                         cachedLocalStations
                     } else {
-                        // Trigger non-blocking background warm-up of local stations for future refreshes
-                        serviceScope.launch(Dispatchers.IO) {
-                            try {
-                                val countryCode = com.worldradio.auto.util.CountryDetector.detectCountryCode(this@RadioMediaService)
-                                val localResult = RadioApp.instance.repository.getLocalStations(countryCode)
-                                val fetched = localResult.getOrNull()
-                                if (!fetched.isNullOrEmpty()) {
-                                    playlistCache[MediaItemConverter.TAB_LOCAL] = fetched.map {
-                                        MediaItemConverter.stationToMediaItem(it, MediaItemConverter.TAB_LOCAL)
+                        // Trigger non-blocking background warm-up of local stations only when network is available
+                        if (isNetworkPossiblyOnline()) {
+                            serviceScope.launch(Dispatchers.IO) {
+                                try {
+                                    val countryCode = com.worldradio.auto.util.CountryDetector.detectCountryCode(this@RadioMediaService)
+                                    val loaded = PlaylistQueueHelper.fetchRemoteWithFallback(
+                                        isOnline = true,
+                                        remoteFetch = { RadioApp.instance.repository.getLocalStations(countryCode) },
+                                        fallback = { emptyList() }
+                                    )
+                                    if (loaded.fromRemote && loaded.items.isNotEmpty()) {
+                                        playlistCache[MediaItemConverter.TAB_LOCAL] = loaded.items.map {
+                                            MediaItemConverter.stationToMediaItem(it, MediaItemConverter.TAB_LOCAL)
+                                        }
+                                        playlistCache.remove(MediaItemConverter.TAB_SUGGESTED)
+                                        mediaLibrarySession?.notifyChildrenChanged(MediaItemConverter.TAB_SUGGESTED, 25, null)
                                     }
-                                    playlistCache.remove(MediaItemConverter.TAB_SUGGESTED)
-                                    mediaLibrarySession?.notifyChildrenChanged(MediaItemConverter.TAB_SUGGESTED, 25, null)
-                                }
-                            } catch (_: Exception) {}
+                                } catch (_: Exception) {}
+                            }
                         }
                         CuratedStations.ROMANIA_STARTER_STATIONS
                     }
@@ -512,37 +531,42 @@ class RadioMediaService : MediaLibraryService() {
                 }
                 parentId == MediaItemConverter.TAB_LOCAL -> {
                     val countryCode = com.worldradio.auto.util.CountryDetector.detectCountryCode(this@RadioMediaService)
-                    val localResult = RadioApp.instance.repository.getLocalStations(countryCode)
-                    val local = localResult.getOrNull()
-                    val stations = if (!local.isNullOrEmpty()) {
-                        local
-                    } else {
-                        PlaylistQueueHelper.filterStationsForQueue(CuratedStations.ROMANIA_STARTER_STATIONS, hiddenIds)
-                    }
-                    stations.map { MediaItemConverter.stationToMediaItem(it, MediaItemConverter.TAB_LOCAL) }
+                    val loaded = PlaylistQueueHelper.fetchRemoteWithFallback(
+                        isOnline = isNetworkPossiblyOnline(),
+                        remoteFetch = { RadioApp.instance.repository.getLocalStations(countryCode) },
+                        fallback = {
+                            PlaylistQueueHelper.filterStationsForQueue(CuratedStations.ROMANIA_STARTER_STATIONS, hiddenIds)
+                        }
+                    )
+                    shouldCache = loaded.fromRemote
+                    loaded.items.map { MediaItemConverter.stationToMediaItem(it, MediaItemConverter.TAB_LOCAL) }
                 }
                 parentId == MediaItemConverter.TAB_POPULAR -> {
-                    val popularResult = RadioApp.instance.repository.getPopularStations()
-                    val popular = popularResult.getOrNull()
-                    val stations = if (!popular.isNullOrEmpty()) {
-                        popular
-                    } else {
-                        PlaylistQueueHelper.filterStationsForQueue(CuratedStations.GLOBAL_POPULAR_STATIONS, hiddenIds)
-                    }
-                    stations.map { MediaItemConverter.stationToMediaItem(it, MediaItemConverter.TAB_POPULAR) }
+                    val loaded = PlaylistQueueHelper.fetchRemoteWithFallback(
+                        isOnline = isNetworkPossiblyOnline(),
+                        remoteFetch = { RadioApp.instance.repository.getPopularStations() },
+                        fallback = {
+                            PlaylistQueueHelper.filterStationsForQueue(CuratedStations.GLOBAL_POPULAR_STATIONS, hiddenIds)
+                        }
+                    )
+                    shouldCache = loaded.fromRemote
+                    loaded.items.map { MediaItemConverter.stationToMediaItem(it, MediaItemConverter.TAB_POPULAR) }
                 }
                 parentId.startsWith(MediaItemConverter.PREFIX_COUNTRY) -> {
                     val countryCode = parentId.removePrefix(MediaItemConverter.PREFIX_COUNTRY)
-                    val stationsResult = RadioApp.instance.repository.getStationsByCountry(countryCode)
-                    val stations = stationsResult.getOrNull()
-                    val list = if (!stations.isNullOrEmpty()) {
-                        stations
-                    } else if (countryCode.equals("RO", ignoreCase = true)) {
-                        PlaylistQueueHelper.filterStationsForQueue(CuratedStations.ROMANIA_STARTER_STATIONS, hiddenIds)
-                    } else {
-                        emptyList()
-                    }
-                    list.map { MediaItemConverter.stationToMediaItem(it, parentId) }
+                    val loaded = PlaylistQueueHelper.fetchRemoteWithFallback(
+                        isOnline = isNetworkPossiblyOnline(),
+                        remoteFetch = { RadioApp.instance.repository.getStationsByCountry(countryCode) },
+                        fallback = {
+                            if (countryCode.equals("RO", ignoreCase = true)) {
+                                PlaylistQueueHelper.filterStationsForQueue(CuratedStations.ROMANIA_STARTER_STATIONS, hiddenIds)
+                            } else {
+                                emptyList()
+                            }
+                        }
+                    )
+                    shouldCache = loaded.fromRemote
+                    loaded.items.map { MediaItemConverter.stationToMediaItem(it, parentId) }
                 }
                 parentId == "search" -> {
                     PlaylistQueueHelper.filterMediaItemsForQueue(lastSearchResults, hiddenIds)
@@ -550,7 +574,7 @@ class RadioMediaService : MediaLibraryService() {
                 else -> emptyList()
             }
 
-            if (items.isNotEmpty()) {
+            if (shouldCache && items.isNotEmpty()) {
                 playlistCache[parentId] = items
             }
             return items
@@ -600,9 +624,13 @@ class RadioMediaService : MediaLibraryService() {
                 val future = SettableFuture.create<LibraryResult<ImmutableList<MediaItem>>>()
                 serviceScope.launch {
                     try {
-                        val countriesResult = RadioApp.instance.repository.getCountries()
-                        val countries = countriesResult.getOrNull() ?: CuratedStations.FALLBACK_COUNTRIES
-                        val list = countries.sortedBy { it.name.lowercase() }.map { MediaItemConverter.countryToMediaItem(it) }
+                        val loaded = PlaylistQueueHelper.fetchRemoteWithFallback(
+                            isOnline = isNetworkPossiblyOnline(),
+                            remoteFetch = { RadioApp.instance.repository.getCountries() },
+                            fallback = { CuratedStations.FALLBACK_COUNTRIES }
+                        )
+                        val list = loaded.items.sortedBy { it.name.lowercase() }
+                            .map { MediaItemConverter.countryToMediaItem(it) }
                         future.set(LibraryResult.ofItemList(ImmutableList.copyOf(list), params))
                     } catch (e: Exception) {
                         val fallback = CuratedStations.FALLBACK_COUNTRIES.map { MediaItemConverter.countryToMediaItem(it) }
