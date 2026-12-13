@@ -54,3 +54,9 @@ data class Country(
     val code: String,
     val stationCount: Int
 )
+
+data class StationBackupPayload(
+    val version: Int = 1,
+    val exportedAtMillis: Long = 0L,
+    val stations: List<Station> = emptyList()
+)

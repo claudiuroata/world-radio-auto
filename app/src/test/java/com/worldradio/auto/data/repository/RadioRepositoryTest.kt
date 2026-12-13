@@ -236,4 +236,63 @@ class RadioRepositoryTest {
         assertEquals(listOf("mix_1"), repository.getRecentStationsSync().map { it.id })
         assertTrue(repository.getHiddenStationsSync().isEmpty())
     }
+
+    @Test
+    fun exportAndImportBackupJson_roundTripsFavoritesHiddenAndRecents_mergesNonDestructively_andRejectsMalformedJson() = runBlocking {
+        val favStation = Station(
+            id = "fav_1",
+            name = "Favorite One",
+            streamUrl = "https://stream.example.com/fav1",
+            country = "Romania",
+            countryCode = "RO",
+            tags = listOf("pop", "hits")
+        )
+        val hiddenStation = Station(
+            id = "hid_1",
+            name = "Hidden One",
+            streamUrl = "https://stream.example.com/hid1"
+        )
+        val recentStation = Station(
+            id = "rec_1",
+            name = "Recent One",
+            streamUrl = "https://stream.example.com/rec1"
+        )
+
+        repository.toggleFavorite(favStation)
+        assertTrue(repository.toggleHidden(hiddenStation))
+        repository.recordPlayed(recentStation)
+
+        val backupJson = repository.exportBackupJson()
+        assertTrue(backupJson.contains("fav_1"))
+        assertTrue(backupJson.contains("hid_1"))
+        assertTrue(backupJson.contains("rec_1"))
+
+        // Import into a clean second in-memory DB that already has one pre-existing favorite
+        val context: Context = ApplicationProvider.getApplicationContext()
+        val targetDb = Room.inMemoryDatabaseBuilder(context, RadioDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val targetRepo = RadioRepository(api, targetDb.stationDao())
+            val localOnlyFav = Station(
+                id = "local_only",
+                name = "Local Only",
+                streamUrl = "https://stream.example.com/local"
+            )
+            targetRepo.toggleFavorite(localOnlyFav)
+
+            val importResult = targetRepo.importBackupJson(backupJson)
+            assertTrue(importResult.isSuccess)
+            assertEquals(3, importResult.getOrThrow())
+
+            assertEquals(setOf("fav_1", "local_only"), targetRepo.getFavoriteStationsSync().map { it.id }.toSet())
+            assertEquals(listOf("hid_1"), targetRepo.getHiddenStationsSync().map { it.id })
+            assertEquals(listOf("rec_1"), targetRepo.getRecentStationsSync().map { it.id })
+
+            val invalidResult = targetRepo.importBackupJson("not valid json")
+            assertTrue(invalidResult.isFailure)
+        } finally {
+            targetDb.close()
+        }
+    }
 }

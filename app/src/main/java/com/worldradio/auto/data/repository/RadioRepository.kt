@@ -1,5 +1,6 @@
 package com.worldradio.auto.data.repository
 
+import com.worldradio.auto.data.local.StationBackupCodec
 import com.worldradio.auto.data.local.StationDao
 import com.worldradio.auto.data.local.StationEntity
 import com.worldradio.auto.data.model.Country
@@ -270,6 +271,34 @@ class RadioRepository(
 
     suspend fun getStationById(id: String): Station? = withContext(Dispatchers.IO) {
         dao.getStationById(id)?.toDomain()
+    }
+
+    suspend fun exportBackupJson(): String = withContext(Dispatchers.IO) {
+        val stations = dao.getAllUserStationsSync().map { it.toDomain() }
+        StationBackupCodec.encode(stations)
+    }
+
+    /**
+     * Imports user stations (Favorites, Hidden, Recents) from JSON and merges flags
+     * non-destructively with any stations already stored locally.
+     */
+    suspend fun importBackupJson(json: String): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            val importedStations = StationBackupCodec.decode(json)
+            if (importedStations.isEmpty()) return@runCatching 0
+
+            val mergedEntities = importedStations.map { station ->
+                val existing = dao.getStationById(station.id)
+                StationEntity.fromDomain(
+                    station = station,
+                    isFavorite = (existing?.isFavorite == true) || station.isFavorite,
+                    isHidden = (existing?.isHidden == true) || station.isHidden,
+                    lastPlayed = maxOf(existing?.lastPlayedTimestamp ?: 0L, station.lastPlayedTimestamp)
+                )
+            }
+            dao.insertAll(mergedEntities)
+            mergedEntities.size
+        }
     }
 
     private suspend fun mapAndEnrichStations(dtos: List<StationDto>): List<Station> {
