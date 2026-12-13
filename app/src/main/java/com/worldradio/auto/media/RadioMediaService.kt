@@ -259,10 +259,25 @@ class RadioMediaService : MediaLibraryService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        DiagnosticLogger.log(
-            "RadioMediaService",
-            "onStartCommand() action='${intent?.action}', flags=$flags, startId=$startId"
-        )
+        if (intent == null) {
+            val activePlayback = isPlaybackOngoing
+            DiagnosticLogger.log(
+                "RadioMediaService",
+                "onStartCommand() sticky restart (intent=null, isPlaybackOngoing=$activePlayback, startId=$startId)"
+            )
+            if (!activePlayback) {
+                stopSelf(startId)
+                return START_NOT_STICKY
+            }
+            return START_STICKY
+        }
+
+        if (intent.action != null || !isPlaybackOngoing) {
+            DiagnosticLogger.log(
+                "RadioMediaService",
+                "onStartCommand() action='${intent.action}', flags=$flags, startId=$startId"
+            )
+        }
         return super.onStartCommand(intent, flags, startId)
     }
 
