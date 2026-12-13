@@ -13,6 +13,7 @@ captures/
 
 # Local configuration & SDK paths (never commit)
 local.properties
+keystore.properties
 
 # IDE & Android Studio metadata
 .idea/

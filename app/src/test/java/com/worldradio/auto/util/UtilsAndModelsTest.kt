@@ -1,6 +1,7 @@
 package com.worldradio.auto.util
 
 import android.content.Context
+import android.content.pm.PackageManager
 import androidx.test.core.app.ApplicationProvider
 import com.worldradio.auto.ui.screens.countryCodeToEmoji
 import org.junit.Assert.assertEquals
@@ -105,5 +106,16 @@ class UtilsAndModelsTest {
 
         assertTrue(logsText.contains("App version $expectedVersion"))
         assertFalse(logsText.contains("App version 1.4"))
+    }
+
+    @Test
+    fun manifest_targetsApi36AndOmitsBatteryOptimizationExemptionPermission() {
+        val packageInfo = context.packageManager.getPackageInfo(
+            context.packageName,
+            PackageManager.GET_PERMISSIONS
+        )
+        assertEquals(36, packageInfo.applicationInfo!!.targetSdkVersion)
+        val permissions = packageInfo.requestedPermissions?.toList().orEmpty()
+        assertFalse(permissions.contains("android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"))
     }
 }
