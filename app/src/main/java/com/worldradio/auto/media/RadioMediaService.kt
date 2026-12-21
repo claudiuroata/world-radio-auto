@@ -33,6 +33,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import com.worldradio.auto.R
 import com.worldradio.auto.RadioApp
+import com.worldradio.auto.data.local.PlaybackQueueStore
 import com.worldradio.auto.data.model.CuratedStations
 import com.worldradio.auto.ui.MainActivity
 import com.worldradio.auto.util.DiagnosticLogger
@@ -54,6 +55,8 @@ class RadioMediaService : MediaLibraryService() {
     private val cachedFavoriteIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val cachedHiddenIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     @Volatile private var lastSearchResults: List<MediaItem> = emptyList()
+    @Volatile private var isRestoringQueue: Boolean = false
+    @Volatile private var activeQueueParentId: String? = null
 
     companion object {
         const val ACTION_TOGGLE_FAVORITE = "com.worldradio.auto.ACTION_TOGGLE_FAVORITE"
@@ -102,6 +105,7 @@ class RadioMediaService : MediaLibraryService() {
         DiagnosticLogger.log("RadioMediaService", "onCreate() MediaLibraryService initialized")
         initializePlayer()
         initializeSession()
+        restoreSavedQueueIfIdle()
 
         // Observe all favorite IDs (including hidden) to keep Android Auto custom layout Star button accurately updated
         serviceScope.launch {
@@ -150,6 +154,73 @@ class RadioMediaService : MediaLibraryService() {
         for (index in indicesToRemove) {
             player.removeMediaItem(index)
         }
+        persistCurrentPlayerQueue()
+    }
+
+    private fun persistCurrentPlayerQueue() {
+        if (!::player.isInitialized) return
+        val count = player.mediaItemCount
+        val shuffleEnabled = player.shuffleModeEnabled
+        if (count == 0) {
+            serviceScope.launch(Dispatchers.IO) {
+                PlaybackQueueStore.updateShuffleState(applicationContext, shuffleEnabled)
+            }
+            return
+        }
+
+        val items = (0 until count).map { player.getMediaItemAt(it) }
+        val stations = items.map { MediaItemConverter.mediaItemToStation(it) }
+        val currentItem = player.currentMediaItem
+        val currentId = currentItem?.let { MediaItemConverter.parseMediaId(it.mediaId).second }
+        val parentId = activeQueueParentId
+            ?: currentItem?.let { MediaItemConverter.parseMediaId(it.mediaId).first }
+
+        serviceScope.launch(Dispatchers.IO) {
+            PlaybackQueueStore.save(
+                context = applicationContext,
+                stations = stations,
+                currentStationId = currentId,
+                parentId = parentId,
+                shuffleEnabled = shuffleEnabled
+            )
+        }
+    }
+
+    private fun restoreSavedQueueIfIdle() {
+        serviceScope.launch(Dispatchers.IO) {
+            val snapshot = PlaybackQueueStore.load(applicationContext) ?: return@launch
+            val hiddenIds = RadioApp.instance.repository.getHiddenStationIdsSync()
+                .union(cachedHiddenIds)
+            val allowHidden = snapshot.parentId == MediaItemConverter.TAB_HIDDEN
+            val filteredStations = PlaylistQueueHelper.filterStationsForQueue(
+                snapshot.stations,
+                hiddenIds,
+                allowHidden = allowHidden
+            )
+
+            withContext(Dispatchers.Main) {
+                if (!::player.isInitialized || player.mediaItemCount > 0 || player.playWhenReady) {
+                    return@withContext
+                }
+                isRestoringQueue = true
+                try {
+                    player.shuffleModeEnabled = snapshot.shuffleEnabled
+                    activeQueueParentId = snapshot.parentId
+                    if (filteredStations.isNotEmpty()) {
+                        val items = filteredStations.map {
+                            MediaItemConverter.stationToMediaItem(it, snapshot.parentId)
+                        }
+                        val startIndex = filteredStations.indexOfFirst {
+                            it.id == snapshot.currentStationId
+                        }.coerceAtLeast(0)
+                        player.setMediaItems(items, startIndex, C.TIME_UNSET)
+                    }
+                } finally {
+                    isRestoringQueue = false
+                }
+                updateCustomLayoutGlobally()
+            }
+        }
     }
 
     private fun initializePlayer() {
@@ -188,15 +259,18 @@ class RadioMediaService : MediaLibraryService() {
         player.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 if (mediaItem != null) {
-                    val station = MediaItemConverter.mediaItemToStation(mediaItem)
-                    serviceScope.launch(Dispatchers.IO) {
-                        RadioApp.instance.repository.recordPlayed(station)
-                        // Invalidate Recents and Suggested cache so next browse loads fresh
-                        playlistCache.remove(MediaItemConverter.TAB_RECENT)
-                        playlistCache.remove(MediaItemConverter.TAB_SUGGESTED)
-                        // Invalidate Recents and For You suggestions in Android Auto
-                        mediaLibrarySession?.notifyChildrenChanged(MediaItemConverter.TAB_RECENT, 30, null)
-                        mediaLibrarySession?.notifyChildrenChanged(MediaItemConverter.TAB_SUGGESTED, 25, null)
+                    if (!isRestoringQueue) {
+                        val station = MediaItemConverter.mediaItemToStation(mediaItem)
+                        serviceScope.launch(Dispatchers.IO) {
+                            RadioApp.instance.repository.recordPlayed(station)
+                            // Invalidate Recents and Suggested cache so next browse loads fresh
+                            playlistCache.remove(MediaItemConverter.TAB_RECENT)
+                            playlistCache.remove(MediaItemConverter.TAB_SUGGESTED)
+                            // Invalidate Recents and For You suggestions in Android Auto
+                            mediaLibrarySession?.notifyChildrenChanged(MediaItemConverter.TAB_RECENT, 30, null)
+                            mediaLibrarySession?.notifyChildrenChanged(MediaItemConverter.TAB_SUGGESTED, 25, null)
+                        }
+                        persistCurrentPlayerQueue()
                     }
                     updateCustomLayoutGlobally()
                 }
@@ -204,6 +278,9 @@ class RadioMediaService : MediaLibraryService() {
 
             override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
                 updateCustomLayoutGlobally()
+                if (!isRestoringQueue) {
+                    persistCurrentPlayerQueue()
+                }
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -421,7 +498,7 @@ class RadioMediaService : MediaLibraryService() {
             val rootExtras = Bundle().apply {
                 putBoolean(MediaItemConverter.CONTENT_STYLE_SUPPORTED, true)
                 putInt(MediaItemConverter.CONTENT_STYLE_BROWSABLE_HINT, MediaItemConverter.CONTENT_STYLE_LIST)
-                putInt(MediaItemConverter.CONTENT_STYLE_PLAYABLE_HINT, MediaItemConverter.CONTENT_STYLE_GRID)
+                putInt(MediaItemConverter.CONTENT_STYLE_PLAYABLE_HINT, MediaItemConverter.CONTENT_STYLE_LIST)
             }
 
             if (isSuggested) {
@@ -809,6 +886,17 @@ class RadioMediaService : MediaLibraryService() {
                             }.coerceAtLeast(0)
 
                             val resolvedPlaylist = filteredPlaylist.map { resolveMediaItem(it) }
+                            activeQueueParentId = effectiveParent
+                            val shuffleSnapshot = player.shuffleModeEnabled
+                            serviceScope.launch(Dispatchers.IO) {
+                                PlaybackQueueStore.save(
+                                    context = applicationContext,
+                                    stations = resolvedPlaylist.map { MediaItemConverter.mediaItemToStation(it) },
+                                    currentStationId = pureTargetId,
+                                    parentId = effectiveParent,
+                                    shuffleEnabled = shuffleSnapshot
+                                )
+                            }
                             future.set(
                                 MediaSession.MediaItemsWithStartPosition(
                                     resolvedPlaylist,
@@ -829,6 +917,23 @@ class RadioMediaService : MediaLibraryService() {
                 val filtered = PlaylistQueueHelper.filterMediaItemsForQueue(mediaItems, hiddenIds, allowHidden)
                 val resolved = filtered.map { resolveMediaItem(it) }
                 val safeIndex = if (resolved.isEmpty()) 0 else startIndex.coerceIn(0, resolved.size - 1)
+                val inferredParent = resolved.firstOrNull()?.let {
+                    MediaItemConverter.parseMediaId(it.mediaId).first
+                }
+                activeQueueParentId = inferredParent
+                if (resolved.isNotEmpty()) {
+                    val currentId = MediaItemConverter.parseMediaId(resolved[safeIndex].mediaId).second
+                    val shuffleSnapshot = player.shuffleModeEnabled
+                    serviceScope.launch(Dispatchers.IO) {
+                        PlaybackQueueStore.save(
+                            context = applicationContext,
+                            stations = resolved.map { MediaItemConverter.mediaItemToStation(it) },
+                            currentStationId = currentId,
+                            parentId = inferredParent,
+                            shuffleEnabled = shuffleSnapshot
+                        )
+                    }
+                }
                 future.set(MediaSession.MediaItemsWithStartPosition(resolved, safeIndex, startPositionMs))
             }
             return future
@@ -843,6 +948,51 @@ class RadioMediaService : MediaLibraryService() {
             serviceScope.launch {
                 val hiddenIds = RadioApp.instance.repository.getHiddenStationIdsSync()
                     .union(cachedHiddenIds)
+                val snapshot = withContext(Dispatchers.IO) {
+                    PlaybackQueueStore.load(applicationContext)
+                }
+
+                val restoredStations = if (snapshot != null && snapshot.stations.isNotEmpty()) {
+                    val allowHidden = snapshot.parentId == MediaItemConverter.TAB_HIDDEN
+                    PlaylistQueueHelper.filterStationsForQueue(
+                        snapshot.stations,
+                        hiddenIds,
+                        allowHidden = allowHidden
+                    )
+                } else {
+                    emptyList()
+                }
+
+                if (snapshot != null && restoredStations.isNotEmpty()) {
+                    isRestoringQueue = true
+                    try {
+                        player.shuffleModeEnabled = snapshot.shuffleEnabled
+                    } finally {
+                        isRestoringQueue = false
+                    }
+                    activeQueueParentId = snapshot.parentId
+                    val items = restoredStations.map {
+                        MediaItemConverter.stationToMediaItem(it, snapshot.parentId)
+                    }
+                    val startIndex = restoredStations.indexOfFirst {
+                        it.id == snapshot.currentStationId
+                    }.coerceAtLeast(0)
+                    val resolved = items.map { resolveMediaItem(it) }
+                    DiagnosticLogger.log(
+                        "RadioMediaService",
+                        "onPlaybackResumption() restored ${resolved.size} items (parent=${snapshot.parentId}, shuffle=${snapshot.shuffleEnabled}, startIndex=$startIndex)"
+                    )
+                    future.set(
+                        MediaSession.MediaItemsWithStartPosition(
+                            resolved,
+                            startIndex,
+                            C.TIME_UNSET
+                        )
+                    )
+                    return@launch
+                }
+
+                // Fallback when no prior playback queue was saved yet
                 val recents = RadioApp.instance.repository.getRecentStationsSync(30)
                 val items = if (recents.isNotEmpty()) {
                     recents.map { MediaItemConverter.stationToMediaItem(it, MediaItemConverter.TAB_RECENT) }

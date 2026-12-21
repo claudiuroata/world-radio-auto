@@ -282,6 +282,9 @@ class RadioViewModel internal constructor(
             if (controller.isPlaying) {
                 controller.pause()
             } else {
+                if (controller.playbackState == Player.STATE_IDLE && controller.mediaItemCount > 0) {
+                    controller.prepare()
+                }
                 controller.play()
             }
         }

@@ -50,7 +50,7 @@ class MediaItemConverterTest {
     }
 
     @Test
-    fun buildTopLevelTabs_includesPopularAndHiddenTabsWithGridPlayableStyle() {
+    fun buildTopLevelTabs_includesPopularAndHiddenTabsWithListPlayableStyle() {
         val tabs = MediaItemConverter.buildTopLevelTabs()
         assertEquals(
             listOf(
@@ -74,7 +74,7 @@ class MediaItemConverterTest {
         assertTrue(hiddenTab.mediaMetadata.isBrowsable == true)
         assertFalse(hiddenTab.mediaMetadata.isPlayable == true)
         assertEquals(
-            MediaItemConverter.CONTENT_STYLE_GRID,
+            MediaItemConverter.CONTENT_STYLE_LIST,
             hiddenTab.mediaMetadata.extras?.getInt(MediaItemConverter.CONTENT_STYLE_PLAYABLE_HINT)
         )
     }
