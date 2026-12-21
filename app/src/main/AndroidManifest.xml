@@ -56,6 +56,15 @@
             </intent-filter>
         </receiver>
 
+        <!-- Wakes MediaLibraryService for Bluetooth/Android Auto playback resumption after process death -->
+        <receiver
+            android:name="androidx.media3.session.MediaButtonReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MEDIA_BUTTON" />
+            </intent-filter>
+        </receiver>
+
         <!-- Media3 MediaLibraryService for Android Auto and background radio streaming -->
         <service
             android:name=".media.RadioMediaService"

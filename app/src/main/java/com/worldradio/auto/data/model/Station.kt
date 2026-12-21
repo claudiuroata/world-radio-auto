@@ -60,3 +60,12 @@ data class StationBackupPayload(
     val exportedAtMillis: Long = 0L,
     val stations: List<Station> = emptyList()
 )
+
+data class PlaybackQueueSnapshot(
+    val version: Int = 1,
+    val stations: List<Station> = emptyList(),
+    val currentStationId: String? = null,
+    val parentId: String? = null,
+    val shuffleEnabled: Boolean = false,
+    val savedAtMillis: Long = 0L
+)

@@ -50,7 +50,7 @@ object MediaItemConverter {
         val rootExtras = Bundle().apply {
             putBoolean(CONTENT_STYLE_SUPPORTED, true)
             putInt(CONTENT_STYLE_BROWSABLE_HINT, CONTENT_STYLE_LIST)
-            putInt(CONTENT_STYLE_PLAYABLE_HINT, CONTENT_STYLE_GRID)
+            putInt(CONTENT_STYLE_PLAYABLE_HINT, CONTENT_STYLE_LIST)
         }
 
         return MediaItem.Builder()
@@ -71,7 +71,7 @@ object MediaItemConverter {
         val rootExtras = Bundle().apply {
             putBoolean(CONTENT_STYLE_SUPPORTED, true)
             putInt(CONTENT_STYLE_BROWSABLE_HINT, CONTENT_STYLE_LIST)
-            putInt(CONTENT_STYLE_PLAYABLE_HINT, CONTENT_STYLE_GRID)
+            putInt(CONTENT_STYLE_PLAYABLE_HINT, CONTENT_STYLE_LIST)
             putBoolean("android.service.media.extra.SUGGESTED", true)
         }
 
@@ -108,7 +108,7 @@ object MediaItemConverter {
     private fun createTabItem(id: String, title: String, subtitle: String): MediaItem {
         val tabExtras = Bundle().apply {
             putInt(CONTENT_STYLE_BROWSABLE_HINT, CONTENT_STYLE_LIST)
-            putInt(CONTENT_STYLE_PLAYABLE_HINT, CONTENT_STYLE_GRID)
+            putInt(CONTENT_STYLE_PLAYABLE_HINT, CONTENT_STYLE_LIST)
         }
         return MediaItem.Builder()
             .setMediaId(id)
@@ -128,7 +128,7 @@ object MediaItemConverter {
     fun countryToMediaItem(country: Country): MediaItem {
         val countryExtras = Bundle().apply {
             putInt(CONTENT_STYLE_BROWSABLE_HINT, CONTENT_STYLE_LIST)
-            putInt(CONTENT_STYLE_PLAYABLE_HINT, CONTENT_STYLE_GRID)
+            putInt(CONTENT_STYLE_PLAYABLE_HINT, CONTENT_STYLE_LIST)
         }
         return MediaItem.Builder()
             .setMediaId("$PREFIX_COUNTRY${country.code}")
@@ -158,7 +158,7 @@ object MediaItemConverter {
             if (!parentId.isNullOrBlank()) {
                 putString("parent_id", parentId)
             }
-            putInt(CONTENT_STYLE_PLAYABLE_HINT, CONTENT_STYLE_GRID)
+            putInt(CONTENT_STYLE_PLAYABLE_HINT, CONTENT_STYLE_LIST)
         }
 
         val metadataBuilder = MediaMetadata.Builder()
