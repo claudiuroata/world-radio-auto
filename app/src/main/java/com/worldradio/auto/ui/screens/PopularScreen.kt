@@ -51,7 +51,7 @@ fun PopularScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Top Voted Worldwide (Popularity Ranked)",
+                        text = "Most Played Worldwide (Click Ranked)",
                         color = TextMediumEmphasis,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium

@@ -140,7 +140,7 @@ class RadioMediaService : MediaLibraryService() {
         mediaLibrarySession?.notifyChildrenChanged(MediaItemConverter.TAB_FAVORITES, 100, null)
         mediaLibrarySession?.notifyChildrenChanged(MediaItemConverter.TAB_LOCAL, 100, null)
         mediaLibrarySession?.notifyChildrenChanged(MediaItemConverter.TAB_SUGGESTED, 25, null)
-        mediaLibrarySession?.notifyChildrenChanged(MediaItemConverter.TAB_POPULAR, 70, null)
+        mediaLibrarySession?.notifyChildrenChanged(MediaItemConverter.TAB_POPULAR, 400, null)
         mediaLibrarySession?.notifyChildrenChanged(MediaItemConverter.TAB_HIDDEN, 100, null)
         keys.filter { it.startsWith(MediaItemConverter.PREFIX_COUNTRY) }.forEach { countryKey ->
             mediaLibrarySession?.notifyChildrenChanged(countryKey, 100, null)

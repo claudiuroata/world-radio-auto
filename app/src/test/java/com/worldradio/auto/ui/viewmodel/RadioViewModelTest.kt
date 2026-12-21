@@ -208,9 +208,9 @@ class RadioViewModelTest {
 
     @Test
     fun loadPopularStations_excludesHiddenAndFallsBackToGlobalCurated() = runBlocking {
-        api.topVoted = listOf(
-            dto(id = "pop_1", name = "Worldwide One", votes = 5000),
-            dto(id = "pop_2", name = "Worldwide Two", votes = 3000)
+        api.topClicked = listOf(
+            dto(id = "pop_1", name = "Worldwide One", clickCount = 5000),
+            dto(id = "pop_2", name = "Worldwide Two", clickCount = 3000)
         )
         viewModel.loadPopularStations()
         awaitUntil { viewModel.popularStations.value.map { it.id } == listOf("pop_1", "pop_2") }
@@ -222,7 +222,7 @@ class RadioViewModelTest {
         // On API failure when empty, falls back to GLOBAL_POPULAR_STATIONS minus hidden items
         val hiddenCurated = CuratedStations.GLOBAL_POPULAR_STATIONS.first()
         repository.toggleHidden(hiddenCurated)
-        api.shouldFailTopVoted = true
+        api.shouldFailTopClicked = true
         val fallbackVm = RadioViewModel(app, repository, autoConnect = false)
         awaitUntil { fallbackVm.hiddenStations.value.any { it.id == hiddenCurated.id } }
         fallbackVm.loadPopularStations()

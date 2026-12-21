@@ -72,12 +72,15 @@ class RadioRepository(
     }
 
     /**
-     * Popular tab: Sorted by votes / listener rank (NOT alphabetical)
+     * Popular tab: Sorted by recent listener clicks descending, then votes (NOT alphabetical)
      */
     suspend fun getPopularStations(): Result<List<Station>> = withContext(Dispatchers.IO) {
         runCatching {
-            val dtos = api.getTopVotedStations(limit = 70)
-            mapAndEnrichStations(dtos).sortedByDescending { it.votes }
+            val dtos = api.getTopClickedStations(limit = 400)
+            mapAndEnrichStations(dtos).sortedWith(
+                compareByDescending<Station> { it.clickCount }
+                    .thenByDescending { it.votes }
+            )
         }
     }
 
