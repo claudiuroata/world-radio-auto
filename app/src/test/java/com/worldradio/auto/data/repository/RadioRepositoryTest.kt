@@ -50,28 +50,44 @@ class RadioRepositoryTest {
     }
 
     @Test
-    fun getPopularStations_sortsByVotesDesc_enrichesFavorites_andExcludesHidden() = runBlocking {
+    fun getPopularStations_sortsByClicksThenVotesDesc_enrichesFavorites_andExcludesHidden() = runBlocking {
         val favStation = Station(id = "pop_low", name = "Pop Low", streamUrl = "https://s/1")
         val hiddenStation = Station(id = "pop_mid", name = "Pop Hidden", streamUrl = "https://s/2")
         repository.toggleFavorite(favStation) // inserts favorite=true
         assertTrue(repository.toggleHidden(hiddenStation)) // inserts hidden=true
 
-        api.topVoted = listOf(
-            dto(id = "pop_low", name = "Pop Low", votes = 100),
-            dto(id = "pop_mid", name = "Pop Hidden", votes = 500),
-            dto(id = "pop_high", name = "Pop High", votes = 900)
+        api.topClicked = listOf(
+            dto(id = "pop_low", name = "Pop Low", clickCount = 100, votes = 9999),
+            dto(id = "pop_tie_low_votes", name = "Pop Tie Low", clickCount = 500, votes = 10),
+            dto(id = "pop_mid", name = "Pop Hidden", clickCount = 500, votes = 200),
+            dto(id = "pop_tie_high_votes", name = "Pop Tie High", clickCount = 500, votes = 300),
+            dto(id = "pop_high", name = "Pop High", clickCount = 900, votes = 1)
         )
 
         val result = repository.getPopularStations()
         assertTrue(result.isSuccess)
         val list = result.getOrThrow()
-        assertEquals(listOf("pop_high", "pop_low"), list.map { it.id })
+        assertEquals(listOf("pop_high", "pop_tie_high_votes", "pop_tie_low_votes", "pop_low"), list.map { it.id })
         assertTrue(list.last().isFavorite)
     }
 
     @Test
+    fun getPopularStations_supportsUpTo400Stations() = runBlocking {
+        api.topClicked = (1..450).map { i ->
+            dto(id = "pop_$i", name = "Station $i", clickCount = 1000 - i, votes = i)
+        }
+
+        val result = repository.getPopularStations()
+        assertTrue(result.isSuccess)
+        val list = result.getOrThrow()
+        assertEquals(400, list.size)
+        assertEquals("pop_1", list.first().id)
+        assertEquals("pop_400", list.last().id)
+    }
+
+    @Test
     fun getPopularStations_returnsFailureWhenApiThrows() = runBlocking {
-        api.shouldFailTopVoted = true
+        api.shouldFailTopClicked = true
         val result = repository.getPopularStations()
         assertTrue(result.isFailure)
     }
