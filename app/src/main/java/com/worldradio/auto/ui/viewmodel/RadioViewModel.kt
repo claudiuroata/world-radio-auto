@@ -218,7 +218,8 @@ class RadioViewModel internal constructor(
     fun playStation(
         station: Station,
         contextStations: List<Station> = emptyList(),
-        allowHidden: Boolean = false
+        allowHidden: Boolean = false,
+        sourceTabId: String? = null
     ) {
         if (!allowHidden && station.id in hiddenIds.value) return
         _currentStation.value = station
@@ -234,7 +235,7 @@ class RadioViewModel internal constructor(
         ).ifEmpty { listOf(station) }
 
         val startIndex = playlist.indexOfFirst { it.id == station.id }.coerceAtLeast(0)
-        val parentId = if (allowHidden) MediaItemConverter.TAB_HIDDEN else null
+        val parentId = sourceTabId ?: if (allowHidden) MediaItemConverter.TAB_HIDDEN else null
         val mediaItems = playlist.map { MediaItemConverter.stationToMediaItem(it, parentId) }
 
         mediaController?.let { controller ->

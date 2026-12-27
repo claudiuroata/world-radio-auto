@@ -251,7 +251,9 @@ fun HomeScreen(
                         StationListItem(
                             station = station,
                             isPlayingThisStation = isPlaying && currentStation?.id == station.id,
-                            onStationClick = { viewModel.playStation(station, searchResults) },
+                            onStationClick = {
+                                viewModel.playStation(station, searchResults, sourceTabId = "search")
+                            },
                             onFavoriteToggle = { viewModel.toggleFavorite(station) },
                             onHideToggle = { viewModel.toggleHidden(station) }
                         )
@@ -319,7 +321,13 @@ fun HomeScreen(
                                 stations = recentStations,
                                 currentStation = currentStation,
                                 isPlaying = isPlaying,
-                                onStationClick = { viewModel.playStation(it, recentStations) },
+                                onStationClick = {
+                                    viewModel.playStation(
+                                        it,
+                                        recentStations,
+                                        sourceTabId = com.worldradio.auto.media.MediaItemConverter.TAB_RECENT
+                                    )
+                                },
                                 onFavoriteToggle = { viewModel.toggleFavorite(it) },
                                 onHideToggle = { viewModel.toggleHidden(it) }
                             )
@@ -327,7 +335,13 @@ fun HomeScreen(
                                 stations = favoriteStations,
                                 currentStation = currentStation,
                                 isPlaying = isPlaying,
-                                onStationClick = { viewModel.playStation(it, favoriteStations) },
+                                onStationClick = {
+                                    viewModel.playStation(
+                                        it,
+                                        favoriteStations,
+                                        sourceTabId = com.worldradio.auto.media.MediaItemConverter.TAB_FAVORITES
+                                    )
+                                },
                                 onFavoriteToggle = { viewModel.toggleFavorite(it) },
                                 onHideToggle = { viewModel.toggleHidden(it) },
                                 onExportBackup = { viewModel.exportBackupJson() },
@@ -340,7 +354,13 @@ fun HomeScreen(
                                 isLoading = isLoading,
                                 currentCountryCode = localCountryCode,
                                 onCountryChange = { viewModel.loadLocalStations(it) },
-                                onStationClick = { viewModel.playStation(it, localStations) },
+                                onStationClick = {
+                                    viewModel.playStation(
+                                        it,
+                                        localStations,
+                                        sourceTabId = com.worldradio.auto.media.MediaItemConverter.TAB_LOCAL
+                                    )
+                                },
                                 onFavoriteToggle = { viewModel.toggleFavorite(it) },
                                 onHideToggle = { viewModel.toggleHidden(it) }
                             )
@@ -353,7 +373,16 @@ fun HomeScreen(
                                 isLoading = isLoading,
                                 onCountrySelect = { viewModel.selectCountry(it) },
                                 onBackToCountries = { viewModel.clearSelectedCountry() },
-                                onStationClick = { viewModel.playStation(it, countryStations) },
+                                onStationClick = {
+                                    val countrySourceId = selectedCountry?.code?.let { code ->
+                                        "${com.worldradio.auto.media.MediaItemConverter.PREFIX_COUNTRY}$code"
+                                    } ?: com.worldradio.auto.media.MediaItemConverter.TAB_WORLD
+                                    viewModel.playStation(
+                                        it,
+                                        countryStations,
+                                        sourceTabId = countrySourceId
+                                    )
+                                },
                                 onFavoriteToggle = { viewModel.toggleFavorite(it) },
                                 onHideToggle = { viewModel.toggleHidden(it) }
                             )
@@ -362,7 +391,13 @@ fun HomeScreen(
                                 currentStation = currentStation,
                                 isPlaying = isPlaying,
                                 isLoading = isLoading,
-                                onStationClick = { viewModel.playStation(it, popularStations) },
+                                onStationClick = {
+                                    viewModel.playStation(
+                                        it,
+                                        popularStations,
+                                        sourceTabId = com.worldradio.auto.media.MediaItemConverter.TAB_POPULAR
+                                    )
+                                },
                                 onFavoriteToggle = { viewModel.toggleFavorite(it) },
                                 onHideToggle = { viewModel.toggleHidden(it) }
                             )
@@ -370,7 +405,14 @@ fun HomeScreen(
                                 stations = hiddenStations,
                                 currentStation = currentStation,
                                 isPlaying = isPlaying,
-                                onStationClick = { viewModel.playStation(it, hiddenStations, allowHidden = true) },
+                                onStationClick = {
+                                    viewModel.playStation(
+                                        it,
+                                        hiddenStations,
+                                        allowHidden = true,
+                                        sourceTabId = com.worldradio.auto.media.MediaItemConverter.TAB_HIDDEN
+                                    )
+                                },
                                 onFavoriteToggle = { viewModel.toggleFavorite(it) },
                                 onHideToggle = { viewModel.toggleHidden(it) }
                             )
