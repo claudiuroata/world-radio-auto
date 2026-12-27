@@ -49,7 +49,8 @@ class RadioMediaService : MediaLibraryService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var mediaLibrarySession: MediaLibrarySession? = null
-    private lateinit var player: ExoPlayer
+    private lateinit var exoPlayer: ExoPlayer
+    private lateinit var player: ResumableRadioPlayer
 
     private val playlistCache = java.util.concurrent.ConcurrentHashMap<String, List<MediaItem>>()
     private val cachedFavoriteIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
@@ -104,8 +105,9 @@ class RadioMediaService : MediaLibraryService() {
         super.onCreate()
         DiagnosticLogger.log("RadioMediaService", "onCreate() MediaLibraryService initialized")
         initializePlayer()
+        restoreSavedQueueSync()
         initializeSession()
-        restoreSavedQueueIfIdle()
+        reconcileRestoredQueueWithHiddenStations()
 
         // Observe all favorite IDs (including hidden) to keep Android Auto custom layout Star button accurately updated
         serviceScope.launch {
@@ -186,39 +188,58 @@ class RadioMediaService : MediaLibraryService() {
         }
     }
 
-    private fun restoreSavedQueueIfIdle() {
+    private fun restoreSavedQueueSync() {
+        val snapshot = PlaybackQueueStore.load(applicationContext) ?: return
+        if (snapshot.stations.isEmpty()) return
+
+        isRestoringQueue = true
+        try {
+            exoPlayer.shuffleModeEnabled = snapshot.shuffleEnabled
+            activeQueueParentId = snapshot.parentId
+            val items = snapshot.stations.map {
+                MediaItemConverter.stationToMediaItem(it, snapshot.parentId)
+            }
+            val startIndex = snapshot.stations.indexOfFirst {
+                it.id == snapshot.currentStationId
+            }.coerceAtLeast(0)
+            exoPlayer.setMediaItems(items, startIndex, C.TIME_UNSET)
+            player.enterColdResumeState()
+            DiagnosticLogger.log(
+                "RadioMediaService",
+                "restoreSavedQueueSync() loaded ${items.size} items (parent=${snapshot.parentId}, shuffle=${snapshot.shuffleEnabled}, startIndex=$startIndex, coldResume=${player.isAwaitingColdResume})"
+            )
+        } finally {
+            isRestoringQueue = false
+        }
+    }
+
+    private fun reconcileRestoredQueueWithHiddenStations() {
         serviceScope.launch(Dispatchers.IO) {
-            val snapshot = PlaybackQueueStore.load(applicationContext) ?: return@launch
             val hiddenIds = RadioApp.instance.repository.getHiddenStationIdsSync()
                 .union(cachedHiddenIds)
-            val allowHidden = snapshot.parentId == MediaItemConverter.TAB_HIDDEN
-            val filteredStations = PlaylistQueueHelper.filterStationsForQueue(
-                snapshot.stations,
-                hiddenIds,
-                allowHidden = allowHidden
-            )
-
+            if (hiddenIds.isEmpty()) return@launch
             withContext(Dispatchers.Main) {
-                if (!::player.isInitialized || player.mediaItemCount > 0 || player.playWhenReady) {
+                if (!::player.isInitialized || player.playWhenReady || activeQueueParentId == MediaItemConverter.TAB_HIDDEN) {
                     return@withContext
                 }
-                isRestoringQueue = true
-                try {
-                    player.shuffleModeEnabled = snapshot.shuffleEnabled
-                    activeQueueParentId = snapshot.parentId
-                    if (filteredStations.isNotEmpty()) {
-                        val items = filteredStations.map {
-                            MediaItemConverter.stationToMediaItem(it, snapshot.parentId)
+                val mediaIds = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }
+                val indicesToRemove = hiddenIds.flatMap { hiddenId ->
+                    PlaylistQueueHelper.descendingIndicesMatchingStationId(mediaIds, hiddenId)
+                }.distinct().sortedDescending()
+                if (indicesToRemove.isNotEmpty()) {
+                    isRestoringQueue = true
+                    try {
+                        for (index in indicesToRemove) {
+                            exoPlayer.removeMediaItem(index)
                         }
-                        val startIndex = filteredStations.indexOfFirst {
-                            it.id == snapshot.currentStationId
-                        }.coerceAtLeast(0)
-                        player.setMediaItems(items, startIndex, C.TIME_UNSET)
+                        if (exoPlayer.mediaItemCount == 0) {
+                            player.clearColdResumeState()
+                        }
+                    } finally {
+                        isRestoringQueue = false
                     }
-                } finally {
-                    isRestoringQueue = false
+                    updateCustomLayoutGlobally()
                 }
-                updateCustomLayoutGlobally()
             }
         }
     }
@@ -246,7 +267,7 @@ class RadioMediaService : MediaLibraryService() {
             )
             .build()
 
-        player = ExoPlayer.Builder(this)
+        exoPlayer = ExoPlayer.Builder(this)
             .setRenderersFactory(DefaultRenderersFactory(this))
             .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(loadControl)
@@ -254,9 +275,9 @@ class RadioMediaService : MediaLibraryService() {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
-        player.repeatMode = Player.REPEAT_MODE_ALL
+        exoPlayer.repeatMode = Player.REPEAT_MODE_ALL
 
-        player.addListener(object : Player.Listener {
+        exoPlayer.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 if (mediaItem != null) {
                     if (!isRestoringQueue) {
@@ -284,10 +305,16 @@ class RadioMediaService : MediaLibraryService() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                // Keep player in usable state for internet radio reconnects
-                player.prepare()
+                DiagnosticLogger.log(
+                    "RadioMediaService",
+                    "onPlayerError() code=${error.errorCodeName}, msg=${error.message}"
+                )
+                // Pause without spin-looping prepare() so offline environments (e.g. underground garages) don't thrash.
+                exoPlayer.playWhenReady = false
             }
         })
+
+        player = ResumableRadioPlayer(exoPlayer)
     }
 
     private fun updateCustomLayoutGlobally() {
