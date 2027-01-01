@@ -204,4 +204,31 @@ class ResumableRadioPlayerTest {
             exoPlayer.release()
         }
     }
+
+    @Test
+    fun offlineGate_keepsColdResumeReadyPausedAndCancelsOnPause() {
+        val delegate = TrackingDelegatePlayer()
+        delegate.setMediaItems(mutableListOf(testItem("s1")), 0, C.TIME_UNSET)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        var stopCallbacks = 0
+        val resumable = ResumableRadioPlayer(
+            delegate = delegate,
+            onBeforePlay = { false },
+            onPlaybackStoppedByUser = { stopCallbacks++ }
+        )
+        assertTrue(resumable.enterColdResumeState())
+
+        resumable.play()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        // Did not call prepare/play while offline gate blocked; stays cleanly paused
+        assertEquals(0, delegate.prepareCalls)
+        assertEquals(0, delegate.setPlayWhenReadyTrueCalls)
+        assertTrue(resumable.isAwaitingColdResume)
+        assertEquals(Player.STATE_READY, resumable.playbackState)
+
+        resumable.pause()
+        assertEquals(1, stopCallbacks)
+    }
 }
