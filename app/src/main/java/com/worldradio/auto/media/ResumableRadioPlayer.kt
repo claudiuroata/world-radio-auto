@@ -15,7 +15,11 @@ import androidx.media3.common.util.UnstableApi
  * seamlessly triggers [prepare] when playback or navigation begins.
  */
 @OptIn(UnstableApi::class)
-internal class ResumableRadioPlayer(delegate: Player) : ForwardingPlayer(delegate) {
+internal class ResumableRadioPlayer(
+    delegate: Player,
+    private val onBeforePlay: () -> Boolean = { true },
+    private val onPlaybackStoppedByUser: () -> Unit = {}
+) : ForwardingPlayer(delegate) {
 
     @Volatile
     var isAwaitingColdResume: Boolean = false
@@ -82,6 +86,9 @@ internal class ResumableRadioPlayer(delegate: Player) : ForwardingPlayer(delegat
     }
 
     override fun play() {
+        if (!onBeforePlay()) {
+            return
+        }
         val needsPrepare = isAwaitingColdResume ||
             super.getPlaybackState() == Player.STATE_IDLE ||
             super.getPlayerError() != null
@@ -92,8 +99,16 @@ internal class ResumableRadioPlayer(delegate: Player) : ForwardingPlayer(delegat
         super.play()
     }
 
+    override fun pause() {
+        onPlaybackStoppedByUser()
+        super.pause()
+    }
+
     override fun setPlayWhenReady(playWhenReady: Boolean) {
         if (playWhenReady) {
+            if (!onBeforePlay()) {
+                return
+            }
             val needsPrepare = isAwaitingColdResume ||
                 super.getPlaybackState() == Player.STATE_IDLE ||
                 super.getPlayerError() != null
@@ -101,11 +116,14 @@ internal class ResumableRadioPlayer(delegate: Player) : ForwardingPlayer(delegat
             if (needsPrepare) {
                 super.prepare()
             }
+        } else {
+            onPlaybackStoppedByUser()
         }
         super.setPlayWhenReady(playWhenReady)
     }
 
     override fun stop() {
+        onPlaybackStoppedByUser()
         isAwaitingColdResume = false
         super.stop()
     }

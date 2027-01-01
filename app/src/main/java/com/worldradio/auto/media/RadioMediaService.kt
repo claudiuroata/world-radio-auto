@@ -1,10 +1,15 @@
 package com.worldradio.auto.media
 
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import androidx.annotation.OptIn
@@ -33,14 +38,17 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import com.worldradio.auto.R
 import com.worldradio.auto.RadioApp
+import com.worldradio.auto.data.local.AppPreferences
 import com.worldradio.auto.data.local.PlaybackQueueStore
 import com.worldradio.auto.data.model.CuratedStations
 import com.worldradio.auto.ui.MainActivity
 import com.worldradio.auto.util.DiagnosticLogger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -58,8 +66,20 @@ class RadioMediaService : MediaLibraryService() {
     @Volatile private var lastSearchResults: List<MediaItem> = emptyList()
     @Volatile private var isRestoringQueue: Boolean = false
     @Volatile private var activeQueueParentId: String? = null
+    @Volatile private var autoPlayTriggeredForCarSession: Boolean = false
+    @Volatile private var userPausedExplicitly: Boolean = false
+    @Volatile private var wantsPlaybackOnReconnect: Boolean = false
+    private var autoPlayJob: Job? = null
+    private var reconnectJob: Job? = null
+    private var networkWaitTimeoutJob: Job? = null
+    private var activeNetworkCallback: ConnectivityManager.NetworkCallback? = null
+    private var networkRetryAttempt: Int = 0
 
     companion object {
+        private const val ANDROID_AUTO_PACKAGE = "com.google.android.projection.gearhead"
+        private const val AUTO_PLAY_CONNECT_DELAY_MS = 450L
+        private const val GARAGE_NETWORK_WAIT_TIMEOUT_MS = 180_000L
+
         const val ACTION_TOGGLE_FAVORITE = "com.worldradio.auto.ACTION_TOGGLE_FAVORITE"
         val COMMAND_TOGGLE_FAVORITE = SessionCommand(ACTION_TOGGLE_FAVORITE, Bundle.EMPTY)
 
@@ -252,8 +272,8 @@ class RadioMediaService : MediaLibraryService() {
 
         val dataSourceFactory = androidx.media3.datasource.DefaultHttpDataSource.Factory()
             .setUserAgent("WorldRadioAuto/1.0 (AndroidAuto; ExoPlayer)")
-            .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(15_000)
+            .setConnectTimeoutMs(20_000)
+            .setReadTimeoutMs(20_000)
             .setAllowCrossProtocolRedirects(true)
         val mediaSourceFactory = DefaultMediaSourceFactory(this)
             .setDataSourceFactory(dataSourceFactory)
@@ -262,8 +282,8 @@ class RadioMediaService : MediaLibraryService() {
             .setBufferDurationsMs(
                 /* minBufferMs = */ 15_000,
                 /* maxBufferMs = */ 60_000,
-                /* bufferForPlaybackMs = */ 2_500,
-                /* bufferForPlaybackAfterRebufferMs = */ 5_000
+                /* bufferForPlaybackMs = */ 1_500,
+                /* bufferForPlaybackAfterRebufferMs = */ 3_000
             )
             .build()
 
@@ -304,17 +324,170 @@ class RadioMediaService : MediaLibraryService() {
                 }
             }
 
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY && exoPlayer.playWhenReady) {
+                    networkRetryAttempt = 0
+                    wantsPlaybackOnReconnect = false
+                    cancelNetworkRecovery(clearIntent = false)
+                }
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!isRestoringQueue && !playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
+                    userPausedExplicitly = true
+                    cancelNetworkRecovery(clearIntent = true)
+                }
+            }
+
             override fun onPlayerError(error: PlaybackException) {
                 DiagnosticLogger.log(
                     "RadioMediaService",
-                    "onPlayerError() code=${error.errorCodeName}, msg=${error.message}"
+                    "onPlayerError() code=${error.errorCodeName}, msg=${error.message}, wantsReconnect=$wantsPlaybackOnReconnect"
                 )
-                // Pause without spin-looping prepare() so offline environments (e.g. underground garages) don't thrash.
-                exoPlayer.playWhenReady = false
+                if (wantsPlaybackOnReconnect && StreamRecoveryHelper.isRecoverableNetworkError(error)) {
+                    exoPlayer.stop()
+                    player.enterColdResumeState()
+                    updateCustomLayoutGlobally()
+                    scheduleStreamReconnect()
+                } else {
+                    exoPlayer.playWhenReady = false
+                }
             }
         })
 
-        player = ResumableRadioPlayer(exoPlayer)
+        player = ResumableRadioPlayer(
+            delegate = exoPlayer,
+            onBeforePlay = ::onBeforePlayAttempt,
+            onPlaybackStoppedByUser = {
+                userPausedExplicitly = true
+                cancelNetworkRecovery(clearIntent = true)
+            }
+        )
+    }
+
+    private fun onBeforePlayAttempt(): Boolean {
+        wantsPlaybackOnReconnect = true
+        userPausedExplicitly = false
+        networkRetryAttempt = 0
+        reconnectJob?.cancel()
+        if (!isNetworkPossiblyOnline()) {
+            DiagnosticLogger.log(
+                "RadioMediaService",
+                "Play requested while offline; keeping resumable paused state and awaiting network"
+            )
+            startAwaitingNetworkForPlayback()
+            return false
+        }
+        return true
+    }
+
+    private fun scheduleAutoPlayOnCarConnect() {
+        autoPlayJob?.cancel()
+        autoPlayJob = serviceScope.launch {
+            delay(AUTO_PLAY_CONNECT_DELAY_MS)
+            if (!::player.isInitialized) return@launch
+            val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            val shouldAutoPlay = StreamRecoveryHelper.shouldAutoPlayOnCarConnect(
+                autoPlayEnabled = AppPreferences.isAutoPlayOnAndroidAutoEnabled(applicationContext),
+                hasQueueItems = player.mediaItemCount > 0,
+                isAlreadyPlaying = player.isPlaying || player.playWhenReady,
+                userPausedExplicitly = userPausedExplicitly,
+                audioModeNormal = am == null || am.mode == AudioManager.MODE_NORMAL,
+                otherMusicActive = am?.isMusicActive == true,
+                alreadyTriggeredForSession = autoPlayTriggeredForCarSession
+            )
+            if (shouldAutoPlay) {
+                autoPlayTriggeredForCarSession = true
+                DiagnosticLogger.log("RadioMediaService", "Auto-starting saved station on Android Auto connect")
+                player.play()
+            }
+        }
+    }
+
+    private fun scheduleStreamReconnect() {
+        startAwaitingNetworkForPlayback()
+        val delayMs = StreamRecoveryHelper.nextRetryDelayMs(networkRetryAttempt++) ?: return
+        reconnectJob?.cancel()
+        reconnectJob = serviceScope.launch {
+            delay(delayMs)
+            if (wantsPlaybackOnReconnect && isNetworkPossiblyOnline()) {
+                attemptResumePlayIfReady()
+            }
+        }
+    }
+
+    private fun startAwaitingNetworkForPlayback() {
+        registerNetworkRecoveryCallback()
+        networkWaitTimeoutJob?.cancel()
+        networkWaitTimeoutJob = serviceScope.launch {
+            delay(GARAGE_NETWORK_WAIT_TIMEOUT_MS)
+            cancelNetworkRecovery(clearIntent = true)
+        }
+    }
+
+    private fun registerNetworkRecoveryCallback() {
+        if (activeNetworkCallback != null) return
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .build()
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                serviceScope.launch {
+                    delay(600L)
+                    if (wantsPlaybackOnReconnect && isNetworkPossiblyOnline()) {
+                        attemptResumePlayIfReady()
+                    }
+                }
+            }
+
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                if (networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+                    serviceScope.launch {
+                        if (wantsPlaybackOnReconnect) {
+                            attemptResumePlayIfReady()
+                        }
+                    }
+                }
+            }
+        }
+        activeNetworkCallback = callback
+        runCatching { cm.registerNetworkCallback(request, callback) }
+            .onFailure { activeNetworkCallback = null }
+    }
+
+    private fun isNetworkPossiblyOnline(): Boolean {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return true
+        @Suppress("DEPRECATION")
+        return cm.allNetworks.any { network ->
+            val caps = cm.getNetworkCapabilities(network) ?: return@any false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }
+    }
+
+    private fun attemptResumePlayIfReady() {
+        if (!::player.isInitialized || !wantsPlaybackOnReconnect || userPausedExplicitly) return
+        if (player.isPlaying || player.mediaItemCount == 0) return
+        DiagnosticLogger.log("RadioMediaService", "Network available; resuming saved station playback")
+        player.clearColdResumeState()
+        exoPlayer.prepare()
+        exoPlayer.play()
+    }
+
+    private fun cancelNetworkRecovery(clearIntent: Boolean) {
+        if (clearIntent) {
+            wantsPlaybackOnReconnect = false
+            networkRetryAttempt = 0
+        }
+        reconnectJob?.cancel()
+        reconnectJob = null
+        networkWaitTimeoutJob?.cancel()
+        networkWaitTimeoutJob = null
+        val callback = activeNetworkCallback ?: return
+        activeNetworkCallback = null
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        runCatching { cm.unregisterNetworkCallback(callback) }
     }
 
     private fun updateCustomLayoutGlobally() {
@@ -394,6 +567,25 @@ class RadioMediaService : MediaLibraryService() {
         super.onTaskRemoved(rootIntent)
     }
 
+    override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
+        try {
+            super.onUpdateNotification(session, startInForegroundRequired)
+        } catch (e: IllegalStateException) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                e is ForegroundServiceStartNotAllowedException &&
+                startInForegroundRequired
+            ) {
+                DiagnosticLogger.log(
+                    "RadioMediaService",
+                    "Foreground start restricted from background; falling back to non-foreground notification"
+                )
+                super.onUpdateNotification(session, false)
+            } else {
+                throw e
+            }
+        }
+    }
+
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? {
         DiagnosticLogger.log("RadioMediaService", "onGetSession() package='${controllerInfo.packageName}'")
         return mediaLibrarySession
@@ -438,6 +630,29 @@ class RadioMediaService : MediaLibraryService() {
         ) {
             super.onPostConnect(session, controller)
             session.setCustomLayout(controller, buildCustomLayout())
+            if (controller.packageName == ANDROID_AUTO_PACKAGE) {
+                scheduleAutoPlayOnCarConnect()
+            }
+        }
+
+        override fun onDisconnected(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo
+        ) {
+            super.onDisconnected(session, controller)
+            if (controller.packageName == ANDROID_AUTO_PACKAGE) {
+                val stillConnected = session.connectedControllers.any {
+                    it.packageName == ANDROID_AUTO_PACKAGE && it != controller
+                }
+                if (!stillConnected) {
+                    autoPlayJob?.cancel()
+                    autoPlayTriggeredForCarSession = false
+                    userPausedExplicitly = false
+                    if (!player.isPlaying) {
+                        cancelNetworkRecovery(clearIntent = true)
+                    }
+                }
+            }
         }
 
         override fun onCustomCommand(
@@ -546,16 +761,6 @@ class RadioMediaService : MediaLibraryService() {
             return Futures.immediateFuture(
                 LibraryResult.ofItem(MediaItemConverter.buildRootItem(), libraryParams)
             )
-        }
-
-        private fun isNetworkPossiblyOnline(): Boolean {
-            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-                ?: return true
-            @Suppress("DEPRECATION")
-            return cm.allNetworks.any { network ->
-                val caps = cm.getNetworkCapabilities(network) ?: return@any false
-                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            }
         }
 
         private suspend fun getOrLoadPlaylist(parentId: String): List<MediaItem> {
@@ -1043,6 +1248,8 @@ class RadioMediaService : MediaLibraryService() {
 
     override fun onDestroy() {
         DiagnosticLogger.log("RadioMediaService", "onDestroy() service stopping")
+        autoPlayJob?.cancel()
+        cancelNetworkRecovery(clearIntent = true)
         mediaLibrarySession?.run {
             player.release()
             release()

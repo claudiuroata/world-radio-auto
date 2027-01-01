@@ -32,6 +32,8 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -48,6 +50,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.worldradio.auto.data.local.AppPreferences
 import com.worldradio.auto.ui.theme.DarkCardBorder
 import com.worldradio.auto.ui.theme.DarkCardElevated
 import com.worldradio.auto.ui.theme.DarkCardSurface
@@ -67,6 +70,7 @@ fun DiagnosticsDialog(
     val context = LocalContext.current
     val installer = remember { DiagnosticLogger.getInstallerPackage(context) }
     val isBatteryUnrestricted = remember { DiagnosticLogger.isIgnoringBatteryOptimizations(context) }
+    var autoPlayOnCarConnect by remember { mutableStateOf(AppPreferences.isAutoPlayOnAndroidAutoEnabled(context)) }
     var logsText by remember { mutableStateOf(DiagnosticLogger.getAllLogsText()) }
     val backupLaunchers = rememberStationBackupLaunchers(
         onExportJson = onExportBackup,
@@ -170,6 +174,48 @@ fun DiagnosticsDialog(
                             },
                             fontSize = 11.sp,
                             color = TextLowEmphasis
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Auto-play on Android Auto connect toggle
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = DarkCardElevated),
+                    border = CardDefaults.outlinedCardBorder().copy(brush = androidx.compose.ui.graphics.SolidColor(DarkCardBorder))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = "Auto-play on Android Auto",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TextHighEmphasis
+                            )
+                            Text(
+                                text = "Automatically resume your last station when connecting to the car (skips if another app or call is active).",
+                                fontSize = 11.sp,
+                                color = TextLowEmphasis
+                            )
+                        }
+                        Switch(
+                            checked = autoPlayOnCarConnect,
+                            onCheckedChange = { enabled ->
+                                autoPlayOnCarConnect = enabled
+                                AppPreferences.setAutoPlayOnAndroidAutoEnabled(context, enabled)
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = DeepObsidian,
+                                checkedTrackColor = ElectricEmerald
+                            )
                         )
                     }
                 }
